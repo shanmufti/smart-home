@@ -1,6 +1,6 @@
 //
 //  HueClient.swift
-//  smart_home
+//  SmartHome
 //
 //  Created by Shan Mufti on 2026-02-06.
 //
@@ -20,9 +20,25 @@ struct HueScene: Decodable {
 }
 
 struct HueGroup: Decodable {
+    struct State: Decodable {
+        var anyOn: Bool?
+        var allOn: Bool?
+
+        private enum CodingKeys: String, CodingKey {
+            case anyOn = "any_on"
+            case allOn = "all_on"
+        }
+    }
+
+    struct Action: Decodable {
+        var on: Bool?
+    }
+
     let name: String
     let type: String?
     let lights: [String]?
+    var state: State?
+    var action: Action?
 }
 
 struct HueClient {
@@ -90,5 +106,9 @@ struct HueClient {
 
     func recallScene(groupID: String, sceneID: String) async throws {
         try await putGroupAction(groupID: groupID, body: ["scene": sceneID])
+    }
+
+    func setGroupPower(groupID: String, isOn: Bool) async throws {
+        try await putGroupAction(groupID: groupID, body: ["on": isOn])
     }
 }

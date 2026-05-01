@@ -1,6 +1,6 @@
 //
 //  SonosAPI.swift
-//  smart_home
+//  SmartHome
 //
 //  Created by Shan Mufti on 2026-02-06.
 //

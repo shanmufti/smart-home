@@ -1,6 +1,6 @@
 //
 //  SmartHomeViewModel.swift
-//  smart_home
+//  SmartHome
 //
 //  Created by Shan Mufti on 2026-02-06.
 //
@@ -10,7 +10,7 @@ import Combine
 
 @MainActor
 final class SmartHomeViewModel: ObservableObject {
-    @Published var groupID: String = ""
+    @Published var groupID: String
 
     @Published var isBusy = false
     @Published var statusText = "Ready."
@@ -24,8 +24,9 @@ final class SmartHomeViewModel: ObservableObject {
     @Published var sonosNowPlaying: SonosNowPlaying?
     @Published var sonosStatus: String = "Sonos: Unknown"
 
-    private let hue = HueClient(bridgeIP: AppConstants.hueBridgeIP, username: AppConstants.hueUsername)
-    private let sonos = SonosAPI(speakerIP: AppConstants.sonosIP)
+    private let configuration: AppConfiguration
+    private let hue: HueClient
+    private let sonos: SonosAPI
     private let calendarService = CalendarService()
 
     @Published var isInZoomMeeting = false
@@ -33,6 +34,20 @@ final class SmartHomeViewModel: ObservableObject {
     @Published var nextZoomTitle: String?
     @Published var nextZoomStart: Date?
     @Published var nextZoomID: String?
+
+    init() {
+        self.configuration = .default
+        self.hue = HueClient(bridgeIP: configuration.hue.bridgeIP, username: configuration.hue.username)
+        self.sonos = SonosAPI(speakerIP: configuration.sonos.speakerIP)
+        self.groupID = ""
+    }
+
+    init(configuration: AppConfiguration) {
+        self.configuration = configuration
+        self.hue = HueClient(bridgeIP: configuration.hue.bridgeIP, username: configuration.hue.username)
+        self.sonos = SonosAPI(speakerIP: configuration.sonos.speakerIP)
+        self.groupID = ""
+    }
 
     var groupedScenes: [(groupID: String, groupName: String, scenes: [(id: String, scene: HueScene)])] {
         let groupNames = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0.group.name) })
@@ -44,10 +59,24 @@ final class SmartHomeViewModel: ObservableObject {
         let mapped: [(String, String, [(id: String, scene: HueScene)])] = grouped.map { key, values in
             let name = groupNames[key] ?? "Group \(key)"
             let items = values.map { (id: $0.2, scene: $0.1) }
-                .sorted { $0.id < $1.id }
+                .sorted {
+                    if $0.scene.name.caseInsensitiveCompare($1.scene.name) == .orderedSame {
+                        return $0.id < $1.id
+                    }
+                    return $0.scene.name.localizedCaseInsensitiveCompare($1.scene.name) == .orderedAscending
+                }
             return (key, name, items)
         }
-        return mapped.sorted { $0.0 < $1.0 }
+        return mapped.sorted {
+            if $0.1.caseInsensitiveCompare($1.1) == .orderedSame {
+                return $0.0 < $1.0
+            }
+            return $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending
+        }
+    }
+
+    var controllableRooms: [(id: String, group: HueGroup)] {
+        groups.filter { !($0.group.lights?.isEmpty ?? true) }
     }
 
     private var isCalendarCheckRunning = false
@@ -65,6 +94,33 @@ final class SmartHomeViewModel: ObservableObject {
         startCalendarMonitor()
     }
 
+    func refreshAll() async {
+        await run {
+            async let groupData = self.hue.getGroups()
+            async let sceneData = self.hue.getScenes()
+            async let nowPlaying = self.sonos.isPlaying()
+            async let calendarStatus = self.calendarService.fetchZoomStatus(calendarName: "Alayacare")
+
+            let groups = try await groupData
+            let scenes = try await sceneData
+            let sonosStatus = try await nowPlaying
+            let calendar = try await calendarStatus
+
+            self.groups = self.sortedGroups(from: groups)
+            self.scenes = self.sortedScenes(from: scenes)
+            self.sonosNowPlaying = sonosStatus
+            self.sonosStatus = "Sonos: OK"
+            self.isInZoomMeeting = calendar.isInMeeting
+            self.currentZoomTitle = calendar.currentEventTitle
+            self.nextZoomTitle = calendar.nextMeetingTitle
+            self.nextZoomStart = calendar.nextMeetingStart
+            self.nextZoomID = calendar.nextMeetingID
+
+            try await self.triggerOneMinuteBeforeMeetingIfNeeded(status: calendar)
+            self.statusText = "Updated lights, music, and calendar"
+        }
+    }
+
     func testConnection() async {
         await run {
             self.bridgeInfo = try await self.hue.getConfig()
@@ -75,8 +131,7 @@ final class SmartHomeViewModel: ObservableObject {
     func loadGroups() async {
         await run {
             let data = try await self.hue.getGroups()
-            self.groups = data.map { (id: $0.key, group: $0.value) }
-                .sorted { $0.id < $1.id }
+            self.groups = self.sortedGroups(from: data)
             self.statusText = "Loaded \(self.groups.count) groups"
         }
     }
@@ -84,8 +139,7 @@ final class SmartHomeViewModel: ObservableObject {
     func loadScenes() async {
         await run {
             let data = try await self.hue.getScenes()
-            self.scenes = data.map { (id: $0.key, scene: $0.value) }
-                .sorted { $0.id < $1.id }
+            self.scenes = self.sortedScenes(from: data)
             self.statusText = "Loaded \(self.scenes.count) scenes"
         }
     }
@@ -97,18 +151,29 @@ final class SmartHomeViewModel: ObservableObject {
         }
     }
 
+    func setRoomPower(groupID: String, roomName: String, isOn: Bool) async {
+        await run {
+            self.applyRoomPowerStateLocally(groupID: groupID, isOn: isOn)
+            try await self.hue.setGroupPower(groupID: groupID, isOn: isOn)
+            try await Task.sleep(nanoseconds: 350_000_000)
+            let groups = try await self.hue.getGroups()
+            self.groups = self.sortedGroups(from: groups)
+            self.statusText = "\(roomName): \(isOn ? "On" : "Off")"
+        }
+    }
+
     func quickPauseAndStorybook() async {
         await run {
-            try await self.setSceneAndMusicWithGroup(sceneID: AppConstants.storybookSceneID,
-                                                     groupID: AppConstants.defaultGroupID,
+            try await self.setSceneAndMusicWithGroup(sceneID: self.configuration.hue.storybookSceneID,
+                                                     groupID: self.configuration.hue.defaultGroupID,
                                                      playMusic: false)
         }
     }
 
     func quickPlayAndDaytime() async {
         await run {
-            try await self.setSceneAndMusicWithGroup(sceneID: AppConstants.daytimeSceneID,
-                                                     groupID: AppConstants.defaultGroupID,
+            try await self.setSceneAndMusicWithGroup(sceneID: self.configuration.hue.daytimeSceneID,
+                                                     groupID: self.configuration.hue.defaultGroupID,
                                                      playMusic: true)
         }
     }
@@ -183,8 +248,8 @@ final class SmartHomeViewModel: ObservableObject {
         guard lastTriggeredEventID != eventID else { return }
 
         lastTriggeredEventID = eventID
-        try await self.setSceneAndMusicWithGroup(sceneID: AppConstants.storybookSceneID,
-                                                 groupID: AppConstants.defaultGroupID,
+        try await self.setSceneAndMusicWithGroup(sceneID: configuration.hue.storybookSceneID,
+                                                 groupID: configuration.hue.defaultGroupID,
                                                  playMusic: false)
     }
 
@@ -213,11 +278,56 @@ final class SmartHomeViewModel: ObservableObject {
     private func loadScenesAndGroups() async throws -> (scenes: [(id: String, scene: HueScene)], groups: [(id: String, group: HueGroup)]) {
         let sceneData = try await hue.getScenes()
         let groupData = try await hue.getGroups()
-        let loadedScenes = sceneData.map { (id: $0.key, scene: $0.value) }
-            .sorted { $0.id < $1.id }
-        let loadedGroups = groupData.map { (id: $0.key, group: $0.value) }
-            .sorted { $0.id < $1.id }
+        let loadedScenes = sortedScenes(from: sceneData)
+        let loadedGroups = sortedGroups(from: groupData)
         return (loadedScenes, loadedGroups)
+    }
+
+    private func sortedScenes(from scenes: [String: HueScene]) -> [(id: String, scene: HueScene)] {
+        scenes.map { (id: $0.key, scene: $0.value) }
+            .sorted {
+                if $0.scene.name.caseInsensitiveCompare($1.scene.name) == .orderedSame {
+                    return $0.id < $1.id
+                }
+                return $0.scene.name.localizedCaseInsensitiveCompare($1.scene.name) == .orderedAscending
+            }
+    }
+
+    private func sortedGroups(from groups: [String: HueGroup]) -> [(id: String, group: HueGroup)] {
+        groups.map { (id: $0.key, group: $0.value) }
+            .sorted {
+                if $0.group.name.caseInsensitiveCompare($1.group.name) == .orderedSame {
+                    return $0.id < $1.id
+                }
+                return $0.group.name.localizedCaseInsensitiveCompare($1.group.name) == .orderedAscending
+            }
+    }
+
+    private func applyRoomPowerStateLocally(groupID: String, isOn: Bool) {
+        guard let idx = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        var group = groups[idx].group
+
+        if group.action == nil {
+            group.action = HueGroup.Action(on: isOn)
+        } else {
+            group.action?.on = isOn
+        }
+
+        if group.state == nil {
+            group.state = HueGroup.State(anyOn: isOn, allOn: isOn)
+        } else {
+            group.state?.anyOn = isOn
+            group.state?.allOn = isOn
+        }
+
+        groups[idx] = (id: groups[idx].id, group: group)
+    }
+
+    func roomPowerState(for group: HueGroup) -> Bool? {
+        if let on = group.action?.on { return on }
+        if let anyOn = group.state?.anyOn { return anyOn }
+        if let allOn = group.state?.allOn { return allOn }
+        return nil
     }
 
     private func run(_ work: @escaping () async throws -> Void) async {

@@ -21,9 +21,9 @@
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.utilities</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Allow smart_home to read Spotify playback state.</string>
+	<string>Allow Smart Home to read Spotify playback state.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>Allow smart_home to read calendar events to detect meetings.</string>
+	<string>Allow Smart Home to read calendar events to detect meetings.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
