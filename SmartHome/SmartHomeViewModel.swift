@@ -28,6 +28,7 @@ final class SmartHomeViewModel: ObservableObject {
     private let hue: HueClient
     private let sonos: SonosAPI
     private let calendarService = CalendarService()
+    private var zoomCalendarName: String { configuration.zoomCalendarName }
 
     @Published var isInZoomMeeting = false
     @Published var currentZoomTitle: String?
@@ -99,7 +100,7 @@ final class SmartHomeViewModel: ObservableObject {
             async let groupData = self.hue.getGroups()
             async let sceneData = self.hue.getScenes()
             async let nowPlaying = self.sonos.isPlaying()
-            async let calendarStatus = self.calendarService.fetchZoomStatus(calendarName: "Alayacare")
+            async let calendarStatus = self.calendarService.fetchZoomStatus(calendarName: self.zoomCalendarName)
 
             let groups = try await groupData
             let scenes = try await sceneData
@@ -212,7 +213,7 @@ final class SmartHomeViewModel: ObservableObject {
         isCalendarCheckRunning = true
         defer { isCalendarCheckRunning = false }
         await run {
-            let status = try await self.calendarService.fetchZoomStatus(calendarName: "Alayacare")
+            let status = try await self.calendarService.fetchZoomStatus(calendarName: self.zoomCalendarName)
             self.isInZoomMeeting = status.isInMeeting
             self.currentZoomTitle = status.currentEventTitle
             self.nextZoomTitle = status.nextMeetingTitle

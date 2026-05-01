@@ -16,5 +16,10 @@ DerivedData/
 # macOS
 .DS_Store
 
-# Sensitive local overrides (optional — add filenames if you use them)
+# Local credentials (copy Secrets.example.plist → Secrets.plist and fill in)
+SmartHome/Secrets.plist
+
+# Xcode user-specific project data
+**/xcuserdata/
+
 # AppSecrets.xcconfig

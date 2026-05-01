@@ -22,15 +22,51 @@ struct AppConfiguration {
 
     let hue: Hue
     let sonos: Sonos
+    /// macOS Calendar app calendar title to read for Zoom-style events.
+    let zoomCalendarName: String
 
-    static let `default` = AppConfiguration(
-        hue: Hue(
-            bridgeIP: "192.168.0.31",
-            username: "VJUTzzkp4lkm2h7Ke5vzRNYTiX2DNjONEf1Hy-71",
-            defaultGroupID: "83",
-            storybookSceneID: "jr3NiyziyAAU5j7W",
-            daytimeSceneID: "FhhQD3Z5amly6wtv"
-        ),
-        sonos: Sonos(speakerIP: "192.168.0.27")
-    )
+    /// Loads `Secrets.plist` when present in the app bundle; otherwise `Secrets.example.plist`.
+    static let `default` = AppConfiguration.loadFromPlist()
+}
+
+private extension AppConfiguration {
+    static func loadFromPlist() -> AppConfiguration {
+        let bundle = Bundle.main
+        let urls: [URL] = [
+            bundle.url(forResource: "Secrets", withExtension: "plist"),
+            bundle.url(forResource: "Secrets.example", withExtension: "plist"),
+        ].compactMap { $0 }
+
+        guard let url = urls.first,
+              let data = try? Data(contentsOf: url),
+              let root = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else {
+            return .empty
+        }
+
+        func str(_ key: String) -> String {
+            (root[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        }
+
+        let calendarName = str("ZoomCalendarName")
+        return AppConfiguration(
+            hue: Hue(
+                bridgeIP: str("HueBridgeIP"),
+                username: str("HueUsername"),
+                defaultGroupID: str("HueDefaultGroupID"),
+                storybookSceneID: str("HueStorybookSceneID"),
+                daytimeSceneID: str("HueDaytimeSceneID")
+            ),
+            sonos: Sonos(speakerIP: str("SonosSpeakerIP")),
+            zoomCalendarName: calendarName.isEmpty ? "Work" : calendarName
+        )
+    }
+
+    static var empty: AppConfiguration {
+        AppConfiguration(
+            hue: Hue(bridgeIP: "", username: "", defaultGroupID: "", storybookSceneID: "", daytimeSceneID: ""),
+            sonos: Sonos(speakerIP: ""),
+            zoomCalendarName: "Work"
+        )
+    }
 }
